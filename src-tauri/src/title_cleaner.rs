@@ -2,6 +2,7 @@ use regex::Regex;
 use std::sync::OnceLock;
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct CleanedTrackMetadata {
     pub track_key: String,
     pub artist: String,

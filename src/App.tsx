@@ -110,6 +110,7 @@ export default function App() {
   const lastOverlayHoverSentRef = useRef<boolean | null>(null);
   const pointerInsideOverlayRef = useRef(false);
   const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null);
+  const lastSentRectsJsonRef = useRef<string>('');
 
   const positionMsRef = useRef(0);
   const lastElapsedSecRef = useRef(-1);
@@ -443,6 +444,9 @@ export default function App() {
           return { x: r.left, y: r.top, width: r.width, height: r.height };
         })
         .filter((r) => r.width > 0 && r.height > 0);
+      const serialized = JSON.stringify(rects);
+      if (serialized === lastSentRectsJsonRef.current) return;
+      lastSentRectsJsonRef.current = serialized;
       window.smtcApi.setInteractiveRects(rects);
     };
 

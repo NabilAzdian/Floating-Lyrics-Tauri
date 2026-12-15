@@ -2,8 +2,8 @@ use crate::settings::{MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
 use crate::types::{InteractiveRect, ResizeDirection, WindowBounds};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
-use windows::Win32::Foundation::POINT;
-use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InteractionKind {
@@ -24,8 +24,9 @@ pub struct ResizeSession {
     pub direction: ResizeDirection,
 }
 
-#[derive(Default)]
 pub struct CursorTrackerState {
+    pub hwnd_raw: isize,
+    pub scale_factor: f64,
     pub hard_locked: bool,
     pub edit_mode: bool,
     pub overlay_visible: bool,
@@ -35,6 +36,24 @@ pub struct CursorTrackerState {
     pub last_ignore_cursor: Option<bool>,
     pub drag_session: Option<DragSession>,
     pub resize_session: Option<ResizeSession>,
+}
+
+impl Default for CursorTrackerState {
+    fn default() -> Self {
+        Self {
+            hwnd_raw: 0,
+            scale_factor: 1.0,
+            hard_locked: false,
+            edit_mode: false,
+            overlay_visible: true,
+            active_interaction: None,
+            interactive_rects: Vec::new(),
+            cursor_inside_overlay: false,
+            last_ignore_cursor: None,
+            drag_session: None,
+            resize_session: None,
+        }
+    }
 }
 
 pub fn get_cursor_pos() -> Option<(i32, i32)> {
@@ -47,42 +66,71 @@ pub fn get_cursor_pos() -> Option<(i32, i32)> {
     }
 }
 
-pub fn sync_ignore_cursor(app: &AppHandle, state: &mut CursorTrackerState) {
-    let Some(win) = app.get_webview_window("main") else {
-        return;
+pub fn get_window_rect(hwnd_raw: isize) -> Option<WindowBounds> {
+    if hwnd_raw == 0 {
+        return None;
+    }
+    let mut rect = RECT::default();
+    let ok = unsafe { GetWindowRect(HWND(hwnd_raw as *mut _), &mut rect) };
+    if ok.is_ok() {
+        Some(WindowBounds {
+            x: rect.left,
+            y: rect.top,
+            width: (rect.right - rect.left).max(0) as u32,
+            height: (rect.bottom - rect.top).max(0) as u32,
+        })
+    } else {
+        None
+    }
+}
+
+fn compute_desired_ignore(state: &CursorTrackerState, cursor: Option<(i32, i32)>) -> bool {
+    if state.hard_locked || !state.overlay_visible {
+        return true;
+    }
+    if state.edit_mode || state.active_interaction.is_some() {
+        return false;
+    }
+    let Some((cx, cy)) = cursor else {
+        return true;
+    };
+    let Some(b) = get_window_rect(state.hwnd_raw) else {
+        return true;
+    };
+    let scale = if state.scale_factor.is_finite() && state.scale_factor > 0.0 {
+        state.scale_factor
+    } else {
+        1.0
+    };
+    let rel_x = (cx - b.x) as f64 / scale;
+    let rel_y = (cy - b.y) as f64 / scale;
+    let in_rect = state.interactive_rects.iter().any(|r| {
+        rel_x >= r.x && rel_x <= r.x + r.width && rel_y >= r.y && rel_y <= r.y + r.height
+    });
+    !in_rect
+}
+
+/// Computes desired click-through state under a short lock, then applies it
+/// to the Tauri window *after* dropping the lock to prevent AB-BA deadlocks.
+pub fn sync_ignore_cursor(app: &AppHandle, tracker: &Arc<Mutex<CursorTrackerState>>) {
+    let cursor = get_cursor_pos();
+    let next_ignore = {
+        let Ok(mut state) = tracker.lock() else {
+            return;
+        };
+        let desired = compute_desired_ignore(&state, cursor);
+        if state.last_ignore_cursor != Some(desired) {
+            state.last_ignore_cursor = Some(desired);
+            Some(desired)
+        } else {
+            None
+        }
     };
 
-    if state.hard_locked || !state.overlay_visible {
-        if state.last_ignore_cursor != Some(true) {
-            state.last_ignore_cursor = Some(true);
-            let _ = win.set_ignore_cursor_events(true);
+    if let Some(should_ignore) = next_ignore {
+        if let Some(win) = app.get_webview_window("main") {
+            let _ = win.set_ignore_cursor_events(should_ignore);
         }
-        return;
-    }
-
-    if state.edit_mode || state.active_interaction.is_some() {
-        if state.last_ignore_cursor != Some(false) {
-            state.last_ignore_cursor = Some(false);
-            let _ = win.set_ignore_cursor_events(false);
-        }
-        return;
-    }
-
-    let mut in_rect = false;
-    if let (Some((cx, cy)), Ok(pos), Ok(scale)) =
-        (get_cursor_pos(), win.outer_position(), win.scale_factor())
-    {
-        let rel_x = (cx - pos.x) as f64 / scale;
-        let rel_y = (cy - pos.y) as f64 / scale;
-        in_rect = state.interactive_rects.iter().any(|r| {
-            rel_x >= r.x && rel_x <= r.x + r.width && rel_y >= r.y && rel_y <= r.y + r.height
-        });
-    }
-
-    let should_ignore = !in_rect;
-    if state.last_ignore_cursor != Some(should_ignore) {
-        state.last_ignore_cursor = Some(should_ignore);
-        let _ = win.set_ignore_cursor_events(should_ignore);
     }
 }
 
@@ -90,44 +138,66 @@ pub fn spawn_cursor_tracker(app: AppHandle, tracker: Arc<Mutex<CursorTrackerStat
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_millis(35));
 
-        let Some(win) = app.get_webview_window("main") else {
-            continue;
-        };
-        let Ok(mut state) = tracker.lock() else {
-            continue;
-        };
+        let cursor = get_cursor_pos();
 
-        if state.hard_locked || !state.overlay_visible {
-            if state.cursor_inside_overlay {
-                state.cursor_inside_overlay = false;
-                let _ = win.emit("overlay:cursor-left", ());
+        let (emit_event, next_ignore) = {
+            let Ok(mut state) = tracker.lock() else {
+                continue;
+            };
+
+            if state.hard_locked || !state.overlay_visible {
+                let emit = if state.cursor_inside_overlay {
+                    state.cursor_inside_overlay = false;
+                    Some("overlay:cursor-left")
+                } else {
+                    None
+                };
+                let desired = true;
+                let ig = if state.last_ignore_cursor != Some(desired) {
+                    state.last_ignore_cursor = Some(desired);
+                    Some(desired)
+                } else {
+                    None
+                };
+                (emit, ig)
+            } else if state.active_interaction.is_some() {
+                (None, None)
+            } else {
+                let mut emit = None;
+                if let (Some((cx, cy)), Some(b)) = (cursor, get_window_rect(state.hwnd_raw)) {
+                    let inside = cx >= b.x
+                        && cx < b.x + b.width as i32
+                        && cy >= b.y
+                        && cy < b.y + b.height as i32;
+                    if inside && !state.cursor_inside_overlay {
+                        state.cursor_inside_overlay = true;
+                        emit = Some("overlay:cursor-enter");
+                    } else if !inside && state.cursor_inside_overlay {
+                        state.cursor_inside_overlay = false;
+                        emit = Some("overlay:cursor-left");
+                    }
+                }
+                let desired = compute_desired_ignore(&state, cursor);
+                let ig = if state.last_ignore_cursor != Some(desired) {
+                    state.last_ignore_cursor = Some(desired);
+                    Some(desired)
+                } else {
+                    None
+                };
+                (emit, ig)
             }
-            sync_ignore_cursor(&app, &mut state);
-            continue;
-        }
+        };
 
-        if state.active_interaction.is_some() {
-            continue;
-        }
-
-        if let (Some((cx, cy)), Ok(pos), Ok(size)) =
-            (get_cursor_pos(), win.outer_position(), win.outer_size())
-        {
-            let inside = cx >= pos.x
-                && cx < pos.x + size.width as i32
-                && cy >= pos.y
-                && cy < pos.y + size.height as i32;
-
-            if inside && !state.cursor_inside_overlay {
-                state.cursor_inside_overlay = true;
-                let _ = win.emit("overlay:cursor-enter", ());
-            } else if !inside && state.cursor_inside_overlay {
-                state.cursor_inside_overlay = false;
-                let _ = win.emit("overlay:cursor-left", ());
+        if emit_event.is_some() || next_ignore.is_some() {
+            if let Some(win) = app.get_webview_window("main") {
+                if let Some(ev) = emit_event {
+                    let _ = win.emit(ev, ());
+                }
+                if let Some(should_ignore) = next_ignore {
+                    let _ = win.set_ignore_cursor_events(should_ignore);
+                }
             }
         }
-
-        sync_ignore_cursor(&app, &mut state);
     });
 }
 

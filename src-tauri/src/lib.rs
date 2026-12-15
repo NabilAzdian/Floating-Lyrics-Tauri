@@ -84,12 +84,22 @@ fn broadcast_settings(app: &AppHandle, settings: &AppSettings) {
 }
 
 fn sync_tray_checks(state: &AppState, mode: &OverlayModeState) {
-    if let Ok(guard) = state.tray_handles.lock() {
-        if let Some(ref handles) = *guard {
-            let _ = handles.edit_item.set_checked(mode.edit_mode);
-            let _ = handles.lock_item.set_checked(mode.hard_locked);
-            let _ = handles.visible_item.set_checked(mode.overlay_visible);
-        }
+    let handles = {
+        let Ok(guard) = state.tray_handles.lock() else {
+            return;
+        };
+        guard.as_ref().map(|h| {
+            (
+                h.edit_item.clone(),
+                h.lock_item.clone(),
+                h.visible_item.clone(),
+            )
+        })
+    };
+    if let Some((edit_item, lock_item, visible_item)) = handles {
+        let _ = edit_item.set_checked(mode.edit_mode);
+        let _ = lock_item.set_checked(mode.hard_locked);
+        let _ = visible_item.set_checked(mode.overlay_visible);
     }
 }
 
@@ -127,8 +137,8 @@ fn set_overlay_mode(
         tr.edit_mode = next.edit_mode;
         tr.hard_locked = next.hard_locked;
         tr.overlay_visible = next.overlay_visible;
-        sync_ignore_cursor(app, &mut tr);
     }
+    sync_ignore_cursor(app, &state.tracker);
 
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.emit("overlay:mode", &next);
@@ -295,29 +305,33 @@ fn do_open_settings(app: &AppHandle, state: &AppState) {
         return;
     }
 
-    let builder = WebviewWindowBuilder::new(
-        app,
-        "settings",
-        WebviewUrl::App("index.html?window=settings".into()),
-    )
-    .title("Floating Lyrics — Settings")
-    .inner_size(760.0, 600.0)
-    .min_inner_size(640.0, 500.0)
-    .resizable(true)
-    .decorations(true)
-    .visible(true);
+    let app_cl = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let builder = WebviewWindowBuilder::new(
+            &app_cl,
+            "settings",
+            WebviewUrl::App("index.html?window=settings".into()),
+        )
+        .title("Floating Lyrics — Settings")
+        .inner_size(760.0, 600.0)
+        .min_inner_size(640.0, 500.0)
+        .resizable(true)
+        .decorations(true)
+        .visible(true);
 
-    if let Ok(win) = builder.build() {
-        let _ = win.set_focus();
-        set_overlay_mode(app, state, None, None, Some(true), None, None);
-        let app_cl = app.clone();
-        win.on_window_event(move |event| {
-            if let tauri::WindowEvent::Destroyed = event {
-                let st = app_cl.state::<AppState>();
-                set_overlay_mode(&app_cl, &st, None, None, Some(false), None, None);
-            }
-        });
-    }
+        if let Ok(win) = builder.build() {
+            let _ = win.set_focus();
+            let st = app_cl.state::<AppState>();
+            set_overlay_mode(&app_cl, &st, None, None, Some(true), None, None);
+            let app_ev = app_cl.clone();
+            win.on_window_event(move |event| {
+                if let tauri::WindowEvent::Destroyed = event {
+                    let st = app_ev.state::<AppState>();
+                    set_overlay_mode(&app_ev, &st, None, None, Some(false), None, None);
+                }
+            });
+        }
+    });
 }
 
 #[tauri::command]
@@ -381,10 +395,14 @@ fn get_overlay_mode(state: tauri::State<AppState>) -> OverlayModeState {
 
 #[tauri::command]
 fn set_interactive_hover(app: AppHandle, state: tauri::State<AppState>, inside: bool) {
-    if let Ok(mut tr) = state.tracker.lock() {
-        if !inside && tr.active_interaction.is_none() {
-            sync_ignore_cursor(&app, &mut tr);
-        }
+    let should_sync = {
+        let Ok(tr) = state.tracker.lock() else {
+            return;
+        };
+        !inside && tr.active_interaction.is_none()
+    };
+    if should_sync {
+        sync_ignore_cursor(&app, &state.tracker);
     }
 }
 
@@ -405,8 +423,8 @@ fn set_interactive_rects(
 ) {
     if let Ok(mut tr) = state.tracker.lock() {
         tr.interactive_rects = rects;
-        sync_ignore_cursor(&app, &mut tr);
     }
+    sync_ignore_cursor(&app, &state.tracker);
 }
 
 #[tauri::command]
@@ -425,14 +443,15 @@ fn toggle_overlay_visibility(app: AppHandle, state: tauri::State<AppState>) {
 }
 
 #[tauri::command]
-fn toggle_settings(app: AppHandle, state: tauri::State<AppState>, open: Option<bool>) {
+async fn toggle_settings(app: AppHandle, state: tauri::State<'_, AppState>, open: Option<bool>) -> Result<(), String> {
     if open == Some(false) {
         if let Some(win) = app.get_webview_window("settings") {
             let _ = win.close();
         }
-        return;
+        return Ok(());
     }
     do_open_settings(&app, &state);
+    Ok(())
 }
 
 #[tauri::command]
@@ -538,8 +557,8 @@ fn start_drag(app: AppHandle, state: tauri::State<AppState>) {
             bounds,
         });
         tr.active_interaction = Some(InteractionKind::Drag);
-        sync_ignore_cursor(&app, &mut tr);
     }
+    sync_ignore_cursor(&app, &state.tracker);
 }
 
 #[tauri::command]
@@ -572,8 +591,8 @@ fn end_drag(app: AppHandle, state: tauri::State<AppState>) {
         if tr.active_interaction == Some(InteractionKind::Drag) {
             tr.active_interaction = None;
         }
-        sync_ignore_cursor(&app, &mut tr);
     }
+    sync_ignore_cursor(&app, &state.tracker);
     if let Some(win) = app.get_webview_window("main") {
         if let Some(bounds) = read_logical_bounds(&win) {
             state.config.lock().unwrap().save_bounds(bounds);
@@ -601,8 +620,8 @@ fn start_resize(app: AppHandle, state: tauri::State<AppState>, direction: Resize
             direction,
         });
         tr.active_interaction = Some(InteractionKind::Resize);
-        sync_ignore_cursor(&app, &mut tr);
     }
+    sync_ignore_cursor(&app, &state.tracker);
 }
 
 #[tauri::command]
@@ -637,8 +656,8 @@ fn end_resize(app: AppHandle, state: tauri::State<AppState>) {
         if tr.active_interaction == Some(InteractionKind::Resize) {
             tr.active_interaction = None;
         }
-        sync_ignore_cursor(&app, &mut tr);
     }
+    sync_ignore_cursor(&app, &state.tracker);
     if let Some(win) = app.get_webview_window("main") {
         if let Some(bounds) = read_logical_bounds(&win) {
             let updated = {
@@ -796,6 +815,18 @@ pub fn run() {
             };
 
             if let Some(win) = app.get_webview_window("main") {
+                if let Ok(mut tr) = tracker.lock() {
+                    tr.hwnd_raw = win.hwnd().ok().map(|h| h.0 as isize).unwrap_or(0);
+                    tr.scale_factor = win.scale_factor().unwrap_or(1.0);
+                }
+                let tracker_ev = Arc::clone(&tracker);
+                win.on_window_event(move |event| {
+                    if let tauri::WindowEvent::ScaleFactorChanged { scale_factor, .. } = event {
+                        if let Ok(mut tr) = tracker_ev.lock() {
+                            tr.scale_factor = *scale_factor;
+                        }
+                    }
+                });
                 let bounds = state.config.lock().unwrap().get_initial_bounds(&win);
                 let _ = win.set_position(tauri::PhysicalPosition::new(bounds.x, bounds.y));
                 let _ = win.set_size(LogicalSize::new(bounds.width as f64, bounds.height as f64));

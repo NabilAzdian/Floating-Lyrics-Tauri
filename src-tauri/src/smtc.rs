@@ -205,7 +205,7 @@ fn run_smtc_thread(
     let mut cached_thumb_key = String::new();
     let mut cached_thumb_b64: Option<String> = None;
 
-    let mut do_snapshot = |force_thumb: bool,
+    let do_snapshot = |force_thumb: bool,
                            selected_app_id: &Option<String>,
                            ignored_apps: &HashSet<String>,
                            tracked_session: &mut Option<GlobalSystemMediaTransportControlsSession>,
