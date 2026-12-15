@@ -1,7 +1,7 @@
 import { CSSProperties, useEffect, useMemo, useRef } from 'react';
 import type { AppSettings, LyricLine, LyricWord, LyricsState } from '../types/smtc';
 import { buildLineWords } from '../utils/lrc-parser';
-import { buildTextShadow, toRgba } from '../utils/settings-defaults';
+import { buildGlowShadow, buildTextShadow, toRgba } from '../utils/settings-defaults';
 
 interface LyricsViewProps {
   lyrics: LyricsState;
@@ -30,16 +30,16 @@ function updateWordSpanElements(
     if (effectivePosMs >= w.endMs) {
       if (el.dataset.wordState !== 'past') {
         el.dataset.wordState = 'past';
-        el.style.setProperty('--word-p', '100%');
+        el.style.setProperty('--word-p', '104%');
       }
     } else if (effectivePosMs < w.startMs) {
       if (el.dataset.wordState !== 'upcoming') {
         el.dataset.wordState = 'upcoming';
-        el.style.setProperty('--word-p', '0%');
+        el.style.setProperty('--word-p', '-4%');
       }
     } else {
       const span = Math.max(1, w.endMs - w.startMs);
-      const pct = Math.min(100, Math.max(0, ((effectivePosMs - w.startMs) / span) * 100));
+      const pct = Math.min(104, Math.max(-4, ((effectivePosMs - w.startMs) / span) * 108 - 4));
       if (el.dataset.wordState !== 'active') {
         el.dataset.wordState = 'active';
       }
@@ -212,11 +212,16 @@ export function LyricsView({
     appearance.activeTextColor,
     appearance.activeGlowEnabled
   );
+  const activeGlowShadow = buildGlowShadow(
+    appearance.activeTextColor,
+    appearance.activeGlowEnabled
+  );
+
   const karaokeVars = {
     '--word-active-color': toRgba(appearance.activeTextColor),
     '--word-idle-color': toRgba(appearance.upcomingTextColor),
     '--word-idle-shadow': passiveShadow,
-    '--word-active-shadow': activeShadow,
+    '--word-active-glow-shadow': activeGlowShadow,
   } as CSSProperties;
 
   const strokeStyle: CSSProperties = appearance.textStrokeEnabled
@@ -432,11 +437,13 @@ export function LyricsView({
                 ref={(el) => {
                   mainWordSpansRef.current[wIdx] = el;
                 }}
-                data-word={w.text}
                 data-word-state="upcoming"
                 className="karaoke-word"
               >
-                {w.text}
+                <span className="karaoke-word-base">{w.text}</span>
+                <span className="karaoke-word-fill" aria-hidden="true">
+                  {w.text}
+                </span>
               </span>
             ))}
           </span>
@@ -462,11 +469,13 @@ export function LyricsView({
                   ref={(el) => {
                     romajiWordSpansRef.current[wIdx] = el;
                   }}
-                  data-word={w.text}
                   data-word-state="upcoming"
                   className="karaoke-word"
                 >
-                  {w.text}
+                  <span className="karaoke-word-base">{w.text}</span>
+                  <span className="karaoke-word-fill" aria-hidden="true">
+                    {w.text}
+                  </span>
                 </span>
               ))
             ) : (
