@@ -187,13 +187,13 @@ export function buildLineWords(
 
   const totalChars = tokens.reduce((acc, w) => acc + w.length, 0);
   const rawSpan = nextLineStartMs !== null ? Math.max(400, nextLineStartMs - anchoredStartMs) : null;
-  const maxEstimatedSpan = Math.max(1800, totalChars * 155);
+  const maxEstimatedSpan = Math.min(9500, Math.max(2400, totalChars * 250));
   const effectiveDuration =
     anchoredEndMs !== null
       ? Math.max(300, anchoredEndMs - anchoredStartMs)
       : rawSpan !== null
-        ? Math.min(rawSpan * 0.82, maxEstimatedSpan)
-        : Math.max(1800, totalChars * 150);
+        ? Math.min(rawSpan * 0.88, maxEstimatedSpan)
+        : Math.min(9000, Math.max(2200, totalChars * 220));
 
   const weights = tokens.map((w) => {
     const punctBoost = /[,.!?。、！？]$/.test(w) ? 1.5 : 0;
