@@ -83,14 +83,14 @@ export function buildTextShadow(
   if (glowEnabled && glowColor) {
     const innerGlow = toRgba({
       color: glowColor.color,
-      alpha: Math.min(0.55, Math.max(0.28, glowColor.alpha * 0.5)),
+      alpha: Math.min(0.75, Math.max(0.45, glowColor.alpha * 0.72)),
     });
     const outerGlow = toRgba({
       color: glowColor.color,
-      alpha: Math.min(0.28, Math.max(0.14, glowColor.alpha * 0.25)),
+      alpha: Math.min(0.38, Math.max(0.2, glowColor.alpha * 0.36)),
     });
-    parts.push(`0 0 6px ${innerGlow}`);
-    parts.push(`0 0 14px ${outerGlow}`);
+    parts.push(`0 0 8px ${innerGlow}`);
+    parts.push(`0 0 18px ${outerGlow}`);
   }
 
   if (k > 0) {

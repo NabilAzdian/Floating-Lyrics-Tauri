@@ -39,7 +39,7 @@
 }
 
 /* Reserve the bold width so the line doesn't wrap again at each word. */
-.karaoke-word:not([data-word-state='active'])::after {
+.karaoke-word[data-word-state='upcoming']::after {
   content: attr(data-word);
   display: block;
   visibility: hidden;
@@ -48,17 +48,36 @@
 }
 
 .karaoke-word {
+  position: relative;
   display: inline-block;
+  isolation: isolate;
+  text-align: center;
   font-weight: inherit;
   will-change: transform;
-  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), filter 160ms ease-out;
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
   --word-p: 0%;
+}
+
+.karaoke-word::before {
+  content: attr(data-word);
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  color: transparent;
+  pointer-events: none;
+  -webkit-text-stroke: 0;
+  text-shadow: var(--word-idle-shadow, none);
+}
+
+.karaoke-word[data-word-state='active']::before,
+.karaoke-word[data-word-state='past']::before {
+  font-weight: bolder;
+  text-shadow: var(--word-active-shadow, none);
 }
 
 .karaoke-word[data-word-state='upcoming'] {
   color: var(--word-idle-color);
   transform: translateY(0px);
-  filter: var(--word-idle-filter, none);
 }
 
 .karaoke-word[data-word-state='active'] {
@@ -72,13 +91,12 @@
   background-clip: text;
   color: transparent;
   transform: translateY(-1px);
-  filter: var(--word-active-filter, none);
 }
 
 .karaoke-word[data-word-state='past'] {
+  font-weight: bolder;
   color: var(--word-active-color);
   transform: translateY(0px);
-  filter: var(--word-active-filter, none);
 }
 
 .lyrics-scroll {

@@ -16,15 +16,6 @@ interface LyricsViewProps {
   onOpenSearch: () => void;
 }
 
-function buildWordShadowFilters(intensity: number): string[] {
-  const k = Math.min(1, Math.max(0, intensity / 100));
-  if (k <= 0) return [];
-  return [
-    `drop-shadow(0 1px 2px rgba(0, 0, 0, ${(0.9 * k).toFixed(2)}))`,
-    `drop-shadow(0 2px 5px rgba(0, 0, 0, ${(0.65 * k).toFixed(2)}))`,
-  ];
-}
-
 function updateWordSpanElements(
   spans: (HTMLSpanElement | null)[],
   words: LyricWord[],
@@ -221,19 +212,11 @@ export function LyricsView({
     appearance.activeTextColor,
     appearance.activeGlowEnabled
   );
-  const shadowFilterParts = buildWordShadowFilters(appearance.textShadowIntensity);
-  const glowFilterParts = appearance.activeGlowEnabled
-    ? [
-        `drop-shadow(0 0 6px ${toRgba({ color: appearance.activeTextColor.color, alpha: 0.55 })})`,
-        `drop-shadow(0 0 14px ${toRgba({ color: appearance.activeTextColor.color, alpha: 0.26 })})`,
-      ]
-    : [];
-
   const karaokeVars = {
     '--word-active-color': toRgba(appearance.activeTextColor),
     '--word-idle-color': toRgba(appearance.upcomingTextColor),
-    '--word-idle-filter': shadowFilterParts.join(' ') || 'none',
-    '--word-active-filter': [...shadowFilterParts, ...glowFilterParts].join(' ') || 'none',
+    '--word-idle-shadow': passiveShadow,
+    '--word-active-shadow': activeShadow,
   } as CSSProperties;
 
   const strokeStyle: CSSProperties = appearance.textStrokeEnabled

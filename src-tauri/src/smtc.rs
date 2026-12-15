@@ -62,6 +62,18 @@ impl SmtcController {
     }
 }
 
+const FILETIME_UNIX_EPOCH_TICKS: i64 = 116_444_736_000_000_000;
+const YEAR_2000_UNIX_MS: i64 = 946_684_800_000;
+
+pub fn filetime_ticks_to_unix_ms(universal_time: i64, now_ms: i64) -> Option<i64> {
+    let unix_ms = (universal_time - FILETIME_UNIX_EPOCH_TICKS).checked_div(10_000)?;
+    if unix_ms >= YEAR_2000_UNIX_MS && unix_ms <= now_ms + 5_000 {
+        Some(unix_ms)
+    } else {
+        None
+    }
+}
+
 fn friendly_app_name(app_id: &str) -> String {
     let lower = app_id.to_lowercase();
     if lower.contains("spotify") {
@@ -359,18 +371,49 @@ fn run_smtc_thread(
                 .unwrap_or(false);
 
             let timeline = sess.GetTimelineProperties().ok();
-            let position_ms = timeline
+            let start_ticks = timeline
                 .as_ref()
-                .and_then(|t| t.Position().ok())
-                .map(|d| d.Duration / 10_000)
-                .unwrap_or(0)
-                .max(0);
-            let duration_ms = timeline
+                .and_then(|t| t.StartTime().ok())
+                .map(|d| d.Duration)
+                .unwrap_or(0);
+            let end_ticks = timeline
                 .as_ref()
                 .and_then(|t| t.EndTime().ok())
-                .map(|d| d.Duration / 10_000)
-                .unwrap_or(0)
-                .max(0);
+                .map(|d| d.Duration)
+                .unwrap_or(0);
+            let pos_ticks = timeline
+                .as_ref()
+                .and_then(|t| t.Position().ok())
+                .map(|d| d.Duration)
+                .unwrap_or(0);
+
+            let duration_ms = ((end_ticks - start_ticks) / 10_000).max(0);
+            let mut position_ms = ((pos_ticks - start_ticks) / 10_000).max(0);
+            if duration_ms > 0 && position_ms > duration_ms {
+                position_ms = duration_ms;
+            }
+
+            let now_ms = unix_ms_now();
+            let smtc_updated_ms = timeline
+                .as_ref()
+                .and_then(|t| t.LastUpdatedTime().ok())
+                .and_then(|dt| filetime_ticks_to_unix_ms(dt.UniversalTime, now_ms));
+
+            let last_updated_unix_ms = smtc_updated_ms.unwrap_or_else(|| {
+                if let Ok(prev) = state_arc.lock() {
+                    if prev.source_app_id == *source_id
+                        && prev.title == title
+                        && prev.artist == artist
+                        && prev.status == status
+                        && prev.position_ms == position_ms
+                        && prev.duration_ms == duration_ms
+                        && prev.last_updated_unix_ms > 0
+                    {
+                        return prev.last_updated_unix_ms;
+                    }
+                }
+                now_ms
+            });
 
             MediaState {
                 title,
@@ -383,7 +426,7 @@ fn run_smtc_thread(
                 status,
                 position_ms,
                 duration_ms,
-                last_updated_unix_ms: unix_ms_now(),
+                last_updated_unix_ms,
                 playback_rate,
                 is_auto_selected: selected_app_id.is_none(),
                 can_seek,
@@ -401,8 +444,20 @@ fn run_smtc_thread(
             }
         };
 
-        if let Ok(mut g) = state_arc.lock() {
-            *g = next_state.clone();
+        let changed = {
+            if let Ok(mut g) = state_arc.lock() {
+                if !force_thumb && *g == next_state {
+                    false
+                } else {
+                    *g = next_state.clone();
+                    true
+                }
+            } else {
+                true
+            }
+        };
+        if !changed {
+            return;
         }
         if let Some(win) = app.get_webview_window("main") {
             let _ = win.emit("smtc:state", &next_state);
@@ -515,5 +570,19 @@ fn run_smtc_thread(
 
     unsafe {
         CoUninitialize();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn converts_filetime_ticks_safely() {
+        let now_ms = 1_797_354_684_000;
+        let valid_ticks = FILETIME_UNIX_EPOCH_TICKS + (now_ms - 3_500) * 10_000;
+        assert_eq!(filetime_ticks_to_unix_ms(valid_ticks, now_ms), Some(now_ms - 3_500));
+        assert_eq!(filetime_ticks_to_unix_ms(0, now_ms), None);
+        assert_eq!(filetime_ticks_to_unix_ms(FILETIME_UNIX_EPOCH_TICKS + (now_ms + 60_000) * 10_000, now_ms), None);
     }
 }
