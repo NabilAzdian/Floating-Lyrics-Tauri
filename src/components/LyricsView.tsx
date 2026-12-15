@@ -16,14 +16,13 @@ interface LyricsViewProps {
   onOpenSearch: () => void;
 }
 
-function buildCrispReadabilityFilter(intensity: number): string {
-  const parts: string[] = [];
+function buildWordShadowFilters(intensity: number): string[] {
   const k = Math.min(1, Math.max(0, intensity / 100));
-  if (k > 0) {
-    parts.push(`drop-shadow(0 1px 2px rgba(0, 0, 0, ${(0.92 * k).toFixed(2)}))`);
-    parts.push(`drop-shadow(0 2px 5px rgba(0, 0, 0, ${(0.72 * k).toFixed(2)}))`);
-  }
-  return parts.length > 0 ? parts.join(' ') : 'none';
+  if (k <= 0) return [];
+  return [
+    `drop-shadow(0 1px 2px rgba(0, 0, 0, ${(0.9 * k).toFixed(2)}))`,
+    `drop-shadow(0 2px 5px rgba(0, 0, 0, ${(0.65 * k).toFixed(2)}))`,
+  ];
 }
 
 function updateWordSpanElements(
@@ -222,7 +221,20 @@ export function LyricsView({
     appearance.activeTextColor,
     appearance.activeGlowEnabled
   );
-  const karaokeFilter = buildCrispReadabilityFilter(appearance.textShadowIntensity);
+  const shadowFilterParts = buildWordShadowFilters(appearance.textShadowIntensity);
+  const glowFilterParts = appearance.activeGlowEnabled
+    ? [
+        `drop-shadow(0 0 6px ${toRgba({ color: appearance.activeTextColor.color, alpha: 0.55 })})`,
+        `drop-shadow(0 0 14px ${toRgba({ color: appearance.activeTextColor.color, alpha: 0.26 })})`,
+      ]
+    : [];
+
+  const karaokeVars = {
+    '--word-active-color': toRgba(appearance.activeTextColor),
+    '--word-idle-color': toRgba(appearance.upcomingTextColor),
+    '--word-idle-filter': shadowFilterParts.join(' ') || 'none',
+    '--word-active-filter': [...shadowFilterParts, ...glowFilterParts].join(' ') || 'none',
+  } as CSSProperties;
 
   const strokeStyle: CSSProperties = appearance.textStrokeEnabled
     ? {
@@ -237,16 +249,6 @@ export function LyricsView({
       : general.lyricTransition === 'fade'
         ? 'transition-[opacity,color,text-shadow] duration-300 ease-out'
         : 'transition-all duration-300 ease-out';
-
-  const wordGlow = appearance.activeGlowEnabled
-    ? `drop-shadow(0 0 4px ${toRgba({ color: appearance.activeTextColor.color, alpha: 0.3 })})`
-    : 'none';
-
-  const karaokeVars = {
-    '--word-active-color': toRgba(appearance.activeTextColor),
-    '--word-idle-color': toRgba(appearance.upcomingTextColor),
-    '--word-active-glow': wordGlow,
-  } as CSSProperties;
 
   if (lyrics.status === 'idle') {
     return (
@@ -438,10 +440,7 @@ export function LyricsView({
       <span className={`flex flex-col gap-0.5 ${alignItemsClass}`}>
         {useKaraokeWords ? (
           <span
-            style={{
-              ...karaokeVars,
-              filter: karaokeFilter,
-            }}
+            style={karaokeVars}
             className={`flex flex-wrap ${!/\s/.test(topText) ? 'gap-x-0' : 'gap-x-[0.28em]'} ${justifyClass}`}
           >
             {activeMainWords.map((w, wIdx) => (
@@ -468,7 +467,6 @@ export function LyricsView({
               fontSize: `${subSize}px`,
               lineHeight: 1.25,
               ...karaokeVars,
-              filter: isActive && shouldUseWordKaraoke ? karaokeFilter : undefined,
             }}
             className={`flex flex-wrap gap-x-[0.28em] ${justifyClass} ${
               isActive ? 'opacity-95' : 'opacity-80'

@@ -58,7 +58,7 @@
 .karaoke-word[data-word-state='upcoming'] {
   color: var(--word-idle-color);
   transform: translateY(0px);
-  filter: none;
+  filter: var(--word-idle-filter, none);
 }
 
 .karaoke-word[data-word-state='active'] {
@@ -72,13 +72,13 @@
   background-clip: text;
   color: transparent;
   transform: translateY(-1px);
-  filter: var(--word-active-glow, none);
+  filter: var(--word-active-filter, none);
 }
 
 .karaoke-word[data-word-state='past'] {
   color: var(--word-active-color);
   transform: translateY(0px);
-  filter: var(--word-active-glow, none);
+  filter: var(--word-active-filter, none);
 }
 
 .lyrics-scroll {

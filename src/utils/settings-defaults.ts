@@ -80,18 +80,23 @@ export function buildTextShadow(
   const parts: string[] = [];
   const k = Math.min(1, Math.max(0, intensity / 100));
 
-  if (k > 0) {
-    parts.push(`0 1px 2px rgba(0, 0, 0, ${(0.95 * k).toFixed(2)})`);
-    parts.push(`0 2px 6px rgba(0, 0, 0, ${(0.78 * k).toFixed(2)})`);
-    parts.push(`0 0 12px rgba(0, 0, 0, ${(0.5 * k).toFixed(2)})`);
+  if (glowEnabled && glowColor) {
+    const innerGlow = toRgba({
+      color: glowColor.color,
+      alpha: Math.min(0.55, Math.max(0.28, glowColor.alpha * 0.5)),
+    });
+    const outerGlow = toRgba({
+      color: glowColor.color,
+      alpha: Math.min(0.28, Math.max(0.14, glowColor.alpha * 0.25)),
+    });
+    parts.push(`0 0 6px ${innerGlow}`);
+    parts.push(`0 0 14px ${outerGlow}`);
   }
 
-  if (glowEnabled && glowColor) {
-    const glowRgba = toRgba({
-      color: glowColor.color,
-      alpha: Math.min(0.26, Math.max(0.12, glowColor.alpha * 0.25)),
-    });
-    parts.push(`0 0 6px ${glowRgba}`);
+  if (k > 0) {
+    parts.push(`0 1px 2px rgba(0, 0, 0, ${(0.95 * k).toFixed(2)})`);
+    parts.push(`0 2px 6px rgba(0, 0, 0, ${(0.75 * k).toFixed(2)})`);
+    parts.push(`0 3px 12px rgba(0, 0, 0, ${(0.45 * k).toFixed(2)})`);
   }
 
   return parts.length > 0 ? parts.join(', ') : 'none';
