@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use wana_kana::ConvertJapanese;
 
 const MAX_CACHE_ENTRIES: usize = 300;
-const IDLE_UNLOAD_SECS: u64 = 120;
+const IDLE_UNLOAD_SECS: u64 = 25;
 
 fn modern_reading_override(surface: &str) -> Option<&'static str> {
     match surface {
@@ -352,20 +352,30 @@ impl JapaneseService {
             last_used: Instant::now(),
         }));
 
-        // Idle unloader checks every 30s and drops Lindera segmenter after 2 min of inactivity
+        // Idle unloader checks every 10s and drops Lindera segmenter after 25s of inactivity
         let slot_weak = Arc::downgrade(&slot);
         std::thread::spawn(move || loop {
-            std::thread::sleep(Duration::from_secs(30));
+            std::thread::sleep(Duration::from_secs(10));
             let Some(strong) = slot_weak.upgrade() else {
                 break;
             };
-            if let Ok(mut guard) = strong.lock() {
-                if guard.segmenter.is_some()
-                    && guard.last_used.elapsed() >= Duration::from_secs(IDLE_UNLOAD_SECS)
-                {
-                    guard.segmenter = None;
+            let dropped = {
+                if let Ok(mut guard) = strong.lock() {
+                    if guard.segmenter.is_some()
+                        && guard.last_used.elapsed() >= Duration::from_secs(IDLE_UNLOAD_SECS)
+                    {
+                        guard.segmenter = None;
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
                 }
             };
+            if dropped {
+                crate::memory::trim_working_set();
+            }
         });
 
         Self {

@@ -135,66 +135,71 @@ pub fn sync_ignore_cursor(app: &AppHandle, tracker: &Arc<Mutex<CursorTrackerStat
 }
 
 pub fn spawn_cursor_tracker(app: AppHandle, tracker: Arc<Mutex<CursorTrackerState>>) {
-    std::thread::spawn(move || loop {
-        std::thread::sleep(std::time::Duration::from_millis(35));
+    std::thread::spawn(move || {
+        let mut sleep_ms = 60u64;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
 
-        let cursor = get_cursor_pos();
+            let cursor = get_cursor_pos();
 
-        let (emit_event, next_ignore) = {
-            let Ok(mut state) = tracker.lock() else {
-                continue;
-            };
-
-            if state.hard_locked || !state.overlay_visible {
-                let emit = if state.cursor_inside_overlay {
-                    state.cursor_inside_overlay = false;
-                    Some("overlay:cursor-left")
-                } else {
-                    None
+            let (emit_event, next_ignore, next_sleep_ms) = {
+                let Ok(mut state) = tracker.lock() else {
+                    continue;
                 };
-                let desired = true;
-                let ig = if state.last_ignore_cursor != Some(desired) {
-                    state.last_ignore_cursor = Some(desired);
-                    Some(desired)
-                } else {
-                    None
-                };
-                (emit, ig)
-            } else if state.active_interaction.is_some() {
-                (None, None)
-            } else {
-                let mut emit = None;
-                if let (Some((cx, cy)), Some(b)) = (cursor, get_window_rect(state.hwnd_raw)) {
-                    let inside = cx >= b.x
-                        && cx < b.x + b.width as i32
-                        && cy >= b.y
-                        && cy < b.y + b.height as i32;
-                    if inside && !state.cursor_inside_overlay {
-                        state.cursor_inside_overlay = true;
-                        emit = Some("overlay:cursor-enter");
-                    } else if !inside && state.cursor_inside_overlay {
+
+                if state.hard_locked || !state.overlay_visible {
+                    let emit = if state.cursor_inside_overlay {
                         state.cursor_inside_overlay = false;
-                        emit = Some("overlay:cursor-left");
-                    }
-                }
-                let desired = compute_desired_ignore(&state, cursor);
-                let ig = if state.last_ignore_cursor != Some(desired) {
-                    state.last_ignore_cursor = Some(desired);
-                    Some(desired)
+                        Some("overlay:cursor-left")
+                    } else {
+                        None
+                    };
+                    let desired = true;
+                    let ig = if state.last_ignore_cursor != Some(desired) {
+                        state.last_ignore_cursor = Some(desired);
+                        Some(desired)
+                    } else {
+                        None
+                    };
+                    (emit, ig, 250u64)
+                } else if state.active_interaction.is_some() {
+                    (None, None, 30u64)
                 } else {
-                    None
-                };
-                (emit, ig)
-            }
-        };
-
-        if emit_event.is_some() || next_ignore.is_some() {
-            if let Some(win) = app.get_webview_window("main") {
-                if let Some(ev) = emit_event {
-                    let _ = win.emit(ev, ());
+                    let mut emit = None;
+                    if let (Some((cx, cy)), Some(b)) = (cursor, get_window_rect(state.hwnd_raw)) {
+                        let inside = cx >= b.x
+                            && cx < b.x + b.width as i32
+                            && cy >= b.y
+                            && cy < b.y + b.height as i32;
+                        if inside && !state.cursor_inside_overlay {
+                            state.cursor_inside_overlay = true;
+                            emit = Some("overlay:cursor-enter");
+                        } else if !inside && state.cursor_inside_overlay {
+                            state.cursor_inside_overlay = false;
+                            emit = Some("overlay:cursor-left");
+                        }
+                    }
+                    let desired = compute_desired_ignore(&state, cursor);
+                    let ig = if state.last_ignore_cursor != Some(desired) {
+                        state.last_ignore_cursor = Some(desired);
+                        Some(desired)
+                    } else {
+                        None
+                    };
+                    let interval = if state.cursor_inside_overlay { 30u64 } else { 60u64 };
+                    (emit, ig, interval)
                 }
-                if let Some(should_ignore) = next_ignore {
-                    let _ = win.set_ignore_cursor_events(should_ignore);
+            };
+            sleep_ms = next_sleep_ms;
+
+            if emit_event.is_some() || next_ignore.is_some() {
+                if let Some(win) = app.get_webview_window("main") {
+                    if let Some(ev) = emit_event {
+                        let _ = win.emit(ev, ());
+                    }
+                    if let Some(should_ignore) = next_ignore {
+                        let _ = win.set_ignore_cursor_events(should_ignore);
+                    }
                 }
             }
         }

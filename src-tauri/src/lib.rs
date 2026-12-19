@@ -4,6 +4,7 @@ mod japanese;
 mod kugou_krc;
 mod lyrics_matcher;
 mod lyrics_service;
+mod memory;
 mod netease_yrc;
 mod settings;
 mod smtc;
@@ -328,6 +329,9 @@ fn do_open_settings(app: &AppHandle, state: &AppState) {
                 if let tauri::WindowEvent::Destroyed = event {
                     let st = app_ev.state::<AppState>();
                     set_overlay_mode(&app_ev, &st, None, None, Some(false), None, None);
+                    std::thread::spawn(|| {
+                        memory::trim_working_set();
+                    });
                 }
             });
         }
@@ -851,9 +855,10 @@ pub fn run() {
 
             spawn_cursor_tracker(app.handle().clone(), tracker);
 
-            // Pre-warm Windows installed fonts in background
+            // Trim unused startup working-set pages once UI settles (fonts enumerate lazily on Settings open)
             std::thread::spawn(|| {
-                let _ = get_installed_windows_fonts();
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                memory::trim_working_set();
             });
 
             Ok(())
