@@ -74,6 +74,53 @@ pub fn filetime_ticks_to_unix_ms(universal_time: i64, now_ms: i64) -> Option<i64
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_timeline_timestamp(
+    prev_same_track: bool,
+    prev_status: &PlaybackStatus,
+    prev_pos_ms: i64,
+    prev_last_updated_ms: i64,
+    last_raw_smtc_updated_ms: &mut Option<i64>,
+    status: &PlaybackStatus,
+    position_ms: i64,
+    smtc_updated_ms: Option<i64>,
+    now_ms: i64,
+) -> i64 {
+    let raw_changed = smtc_updated_ms != *last_raw_smtc_updated_ms;
+    let pos_changed = !prev_same_track || prev_pos_ms != position_ms;
+    *last_raw_smtc_updated_ms = smtc_updated_ms;
+
+    if !prev_same_track {
+        return smtc_updated_ms
+            .filter(|&ts| (now_ms - ts).abs() <= 2_500)
+            .unwrap_or(now_ms);
+    }
+
+    if *prev_status != PlaybackStatus::Playing && *status == PlaybackStatus::Playing {
+        return if raw_changed {
+            smtc_updated_ms
+                .filter(|&ts| (now_ms - ts).abs() <= 2_000)
+                .unwrap_or(now_ms)
+        } else {
+            now_ms
+        };
+    }
+
+    if *status == PlaybackStatus::Playing {
+        if raw_changed || pos_changed {
+            smtc_updated_ms
+                .filter(|&ts| (now_ms - ts).abs() <= 3_000)
+                .unwrap_or(now_ms)
+        } else if prev_last_updated_ms > 0 {
+            prev_last_updated_ms
+        } else {
+            now_ms
+        }
+    } else {
+        now_ms
+    }
+}
+
 fn friendly_app_name(app_id: &str) -> String {
     let lower = app_id.to_lowercase();
     if lower.contains("spotify") {
@@ -216,6 +263,7 @@ fn run_smtc_thread(
     let mut tracked_app_id = String::new();
     let mut cached_thumb_key = String::new();
     let mut cached_thumb_b64: Option<String> = None;
+    let mut last_raw_smtc_updated_ms: Option<i64> = None;
 
     let do_snapshot = |force_thumb: bool,
                            selected_app_id: &Option<String>,
@@ -223,7 +271,8 @@ fn run_smtc_thread(
                            tracked_session: &mut Option<GlobalSystemMediaTransportControlsSession>,
                            tracked_app_id: &mut String,
                            cached_thumb_key: &mut String,
-                           cached_thumb_b64: &mut Option<String>| {
+                           cached_thumb_b64: &mut Option<String>,
+                           last_raw_smtc_updated_ms: &mut Option<i64>| {
         let Ok(sessions) = manager.GetSessions() else {
             return;
         };
@@ -399,21 +448,32 @@ fn run_smtc_thread(
                 .and_then(|t| t.LastUpdatedTime().ok())
                 .and_then(|dt| filetime_ticks_to_unix_ms(dt.UniversalTime, now_ms));
 
-            let last_updated_unix_ms = smtc_updated_ms.unwrap_or_else(|| {
+            let (prev_same_track, prev_status, prev_pos_ms, prev_last_updated_ms) =
                 if let Ok(prev) = state_arc.lock() {
-                    if prev.source_app_id == *source_id
-                        && prev.title == title
-                        && prev.artist == artist
-                        && prev.status == status
-                        && prev.position_ms == position_ms
-                        && prev.duration_ms == duration_ms
-                        && prev.last_updated_unix_ms > 0
-                    {
-                        return prev.last_updated_unix_ms;
-                    }
-                }
-                now_ms
-            });
+                    (
+                        prev.source_app_id == *source_id
+                            && prev.title == title
+                            && prev.artist == artist
+                            && prev.duration_ms == duration_ms,
+                        prev.status.clone(),
+                        prev.position_ms,
+                        prev.last_updated_unix_ms,
+                    )
+                } else {
+                    (false, PlaybackStatus::Stopped, 0, 0)
+                };
+
+            let last_updated_unix_ms = resolve_timeline_timestamp(
+                prev_same_track,
+                &prev_status,
+                prev_pos_ms,
+                prev_last_updated_ms,
+                last_raw_smtc_updated_ms,
+                &status,
+                position_ms,
+                smtc_updated_ms,
+                now_ms,
+            );
 
             MediaState {
                 title,
@@ -436,6 +496,7 @@ fn run_smtc_thread(
         } else {
             cached_thumb_key.clear();
             *cached_thumb_b64 = None;
+            *last_raw_smtc_updated_ms = None;
             MediaState {
                 available_sessions: available,
                 last_updated_unix_ms: unix_ms_now(),
@@ -476,6 +537,7 @@ fn run_smtc_thread(
         &mut tracked_app_id,
         &mut cached_thumb_key,
         &mut cached_thumb_b64,
+        &mut last_raw_smtc_updated_ms,
     );
 
     while let Ok(msg) = rx.recv() {
@@ -489,6 +551,7 @@ fn run_smtc_thread(
                     &mut tracked_app_id,
                     &mut cached_thumb_key,
                     &mut cached_thumb_b64,
+                    &mut last_raw_smtc_updated_ms,
                 );
             }
             SmtcInternalMsg::Command(cmd) => match cmd {
@@ -539,6 +602,7 @@ fn run_smtc_thread(
                         &mut tracked_app_id,
                         &mut cached_thumb_key,
                         &mut cached_thumb_b64,
+                        &mut last_raw_smtc_updated_ms,
                     );
                 }
                 SmtcCommand::SetIgnoredApps { source_app_ids } => {
@@ -551,6 +615,7 @@ fn run_smtc_thread(
                         &mut tracked_app_id,
                         &mut cached_thumb_key,
                         &mut cached_thumb_b64,
+                        &mut last_raw_smtc_updated_ms,
                     );
                 }
                 SmtcCommand::Refresh => {
@@ -562,6 +627,7 @@ fn run_smtc_thread(
                         &mut tracked_app_id,
                         &mut cached_thumb_key,
                         &mut cached_thumb_b64,
+                        &mut last_raw_smtc_updated_ms,
                     );
                 }
             },
@@ -584,5 +650,59 @@ mod tests {
         assert_eq!(filetime_ticks_to_unix_ms(valid_ticks, now_ms), Some(now_ms - 3_500));
         assert_eq!(filetime_ticks_to_unix_ms(0, now_ms), None);
         assert_eq!(filetime_ticks_to_unix_ms(FILETIME_UNIX_EPOCH_TICKS + (now_ms + 60_000) * 10_000, now_ms), None);
+    }
+
+    #[test]
+    fn resume_with_stale_timestamp_anchors_to_now_and_sticks() {
+        let stale_ts = 1_797_354_000_000;
+        let resume_now = stale_ts + 15_000;
+        let mut last_raw = Some(stale_ts);
+
+        let anchored = resolve_timeline_timestamp(
+            true,
+            &PlaybackStatus::Paused,
+            45_000,
+            stale_ts,
+            &mut last_raw,
+            &PlaybackStatus::Playing,
+            45_000,
+            Some(stale_ts),
+            resume_now,
+        );
+        assert_eq!(anchored, resume_now);
+
+        let tick_later = resolve_timeline_timestamp(
+            true,
+            &PlaybackStatus::Playing,
+            45_000,
+            anchored,
+            &mut last_raw,
+            &PlaybackStatus::Playing,
+            45_000,
+            Some(stale_ts),
+            resume_now + 1_000,
+        );
+        assert_eq!(tick_later, resume_now);
+    }
+
+    #[test]
+    fn genuine_seek_updates_timestamp() {
+        let prev_ts = 1_797_354_000_000;
+        let seek_now = prev_ts + 20_000;
+        let fresh_ts = seek_now - 150;
+        let mut last_raw = Some(prev_ts);
+
+        let updated = resolve_timeline_timestamp(
+            true,
+            &PlaybackStatus::Playing,
+            45_000,
+            prev_ts,
+            &mut last_raw,
+            &PlaybackStatus::Playing,
+            120_000,
+            Some(fresh_ts),
+            seek_now,
+        );
+        assert_eq!(updated, fresh_ts);
     }
 }

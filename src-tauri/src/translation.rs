@@ -12,7 +12,7 @@ use wana_kana::ConvertJapanese;
 const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 const TRANSLATE_TIMEOUT_SECS: u64 = 10;
 const MAX_CHUNK_CHARS: usize = 4000;
-const MAX_CHUNK_LINES: usize = 60;
+const MAX_CHUNK_LINES: usize = 25;
 const COOLDOWN_429_MS: i64 = 60_000;
 const MAX_CACHE_ENTRIES: usize = 300;
 
@@ -21,10 +21,17 @@ fn enhanced_tag_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>").unwrap())
 }
 
-fn romaji_particles_re() -> &'static Regex {
+fn non_romaji_stopwords_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?i)\b(?:wa|no|ga|wo|ni|de|mo|ne|yo|kara|kedo|kimi|boku|watashi|sono|kono|ano|nai|desu|masu|da|na|te|to)\b").unwrap()
+        Regex::new(r"(?i)\b(?:the|and|you|that|with|have|this|from|your|they|what|when|will|just|like|know|love|want|been|were|there|where|about|would|could|should|don't|can't|won't|i'm|you're|we're|it's|aku|kamu|yang|tidak|bisa|dari|untuk|dengan|dalam|kita|akan|sudah|juga|tapi|kalau|bukan|hanya|semua|selalu|hati|cinta|dirimu|bersama|mereka)\b").unwrap()
+    })
+}
+
+fn jp_romaji_vocab_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:watashi|anata|kimi|boku|ore|sono|kono|ano|kara|kedo|dakedo|nani|naze|doushite|itsumo|zutto|kitto|motto|sotto|kokoro|sekai|mirai|namida|yume|sora|hikari|kaze|suki|kirai|arigatou|sayonara|gomen|onegai|desu|masu|deshou|janai|datte|dakara|sore|kore|are|koko|soko|doko|ima|ashita|kinou|hitori|futari|minna|wo|wa)\b").unwrap()
     })
 }
 
@@ -59,17 +66,27 @@ pub fn normalize_lang_code(code: Option<&str>) -> String {
 }
 
 fn ratio_converted_to_hiragana(sample: &str) -> f64 {
-    let letters: String = sample.chars().filter(|c| c.is_ascii_alphabetic()).collect();
-    if letters.is_empty() {
+    let mut total_chars = 0usize;
+    let mut kana_chars = 0usize;
+    for raw_word in sample.split_whitespace() {
+        let word: String = raw_word.chars().filter(|c| c.is_ascii_alphabetic()).collect();
+        if word.is_empty() {
+            continue;
+        }
+        let converted = word.to_hiragana();
+        for c in converted.chars() {
+            if ('\u{3040}'..='\u{309F}').contains(&c) {
+                kana_chars += 1;
+                total_chars += 1;
+            } else if c.is_ascii_alphabetic() {
+                total_chars += 1;
+            }
+        }
+    }
+    if total_chars == 0 {
         return 0.0;
     }
-    let converted = letters.to_hiragana();
-    let total = converted.chars().count().max(1);
-    let kana_count = converted
-        .chars()
-        .filter(|c| ('\u{3040}'..='\u{309F}').contains(c))
-        .count();
-    kana_count as f64 / total as f64
+    kana_chars as f64 / total_chars as f64
 }
 
 pub fn looks_like_japanese_romaji(lines: &[String]) -> bool {
@@ -77,10 +94,13 @@ pub fn looks_like_japanese_romaji(lines: &[String]) -> bool {
     if joined.is_empty() || has_jp_or_cjk(&joined) {
         return false;
     }
-    if !romaji_particles_re().is_match(&joined) {
+    if non_romaji_stopwords_re().find_iter(&joined).count() >= 2 {
         return false;
     }
-    ratio_converted_to_hiragana(&joined) >= 0.7
+    if jp_romaji_vocab_re().find_iter(&joined).count() < 2 {
+        return false;
+    }
+    ratio_converted_to_hiragana(&joined) >= 0.92
 }
 
 #[derive(Debug, Clone)]
@@ -126,7 +146,7 @@ impl TranslationService {
     }
 
     pub fn has_cache(&self, cache_key: &str, target_lang: &str) -> bool {
-        let full_key = format!("v3::{cache_key}::{target_lang}");
+        let full_key = format!("v4::{cache_key}::{target_lang}");
         self.cache
             .lock()
             .map(|c| c.contains_key(&full_key))
@@ -140,7 +160,7 @@ impl TranslationService {
         lines: &[String],
         target_lang: &str,
     ) -> HashMap<usize, String> {
-        let full_key = format!("v3::{cache_key}::{target_lang}");
+        let full_key = format!("v4::{cache_key}::{target_lang}");
         if let Ok(mut cache) = self.cache.lock() {
             if let Some(entry) = cache.get_mut(&full_key) {
                 entry.updated_at = unix_ms_now();
@@ -191,7 +211,11 @@ impl TranslationService {
             return HashMap::new();
         }
 
-        let mut source_lang = if is_romaji { "ja" } else { "auto" };
+        let mut source_lang = if is_romaji || is_japanese_script {
+            "ja"
+        } else {
+            "auto"
+        };
         let payload_groups: Vec<UniqueLineGroup> = if is_romaji {
             unique_groups
                 .iter()
@@ -232,7 +256,7 @@ impl TranslationService {
 
             if (unchanged as f64 / unique_groups.len() as f64) >= 0.7
                 && !has_jp_or_cjk(&sample_texts.join(" "))
-                && ratio_converted_to_hiragana(&sample_texts.join(" ")) >= 0.65
+                && looks_like_japanese_romaji(&sample_texts)
             {
                 source_lang = "ja";
                 let jp_groups: Vec<UniqueLineGroup> = unique_groups
@@ -499,20 +523,28 @@ impl TranslationService {
         }
 
         let data: Value = res.json().await.map_err(|_| 0u16)?;
-        if let Some(first) = data.as_array().and_then(|a| a.first()) {
-            if let Some(arr) = first.as_array() {
-                if let Some(text) = arr.first().and_then(|v| v.as_str()) {
-                    let detected = arr.get(1).and_then(|v| v.as_str()).map(|s| s.to_string());
-                    return Ok(ProviderResponse {
-                        text: text.to_string(),
-                        detected_lang: detected,
-                    });
-                }
-            } else if let Some(s) = first.as_str() {
+        if let Some(arr) = data.as_array() {
+            if !arr.is_empty() && arr.iter().all(|v| v.is_string()) {
+                let joined = arr
+                    .iter()
+                    .filter_map(|v| v.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
                 return Ok(ProviderResponse {
-                    text: s.to_string(),
+                    text: joined,
                     detected_lang: None,
                 });
+            }
+            if let Some(first) = arr.first() {
+                if let Some(inner) = first.as_array() {
+                    if let Some(text) = inner.first().and_then(|v| v.as_str()) {
+                        let detected = inner.get(1).and_then(|v| v.as_str()).map(|s| s.to_string());
+                        return Ok(ProviderResponse {
+                            text: text.to_string(),
+                            detected_lang: detected,
+                        });
+                    }
+                }
             }
         }
 
@@ -560,11 +592,22 @@ mod tests {
         assert_eq!(normalize_lang_code(Some("EN_US")), "en");
         assert!(looks_like_japanese_romaji(&[
             "watashi wo ugokasu kemono".to_string(),
-            "kimi no koto ga suki da".to_string()
+            "kimi no koto ga suki da".to_string(),
+            "kokoro no naka ni hikari ga aru".to_string()
         ]));
         assert!(!looks_like_japanese_romaji(&[
-            "aku cinta padamu".to_string(),
-            "selamat malam".to_string()
+            "CAUSE YOU KNOW IT'S NOT WHAT I BELIEVE".to_string(),
+            "CAN'T HELP BUT THINK THAT IT SHOULD'VE BEEN ME".to_string()
+        ]));
+        assert!(!looks_like_japanese_romaji(&[
+            "And can you hear the sound of hysteria".to_string(),
+            "Welcome to a new kind of tension".to_string(),
+            "Television dreams of tomorrow".to_string()
+        ]));
+        assert!(!looks_like_japanese_romaji(&[
+            "Sampaikan mereka bara dan suara".to_string(),
+            "Lepaskan rantai yang membelenggu".to_string(),
+            "Aku ga tau ni".to_string()
         ]));
     }
 }
