@@ -1,13 +1,13 @@
 <p align="center">
   <img src="assets/app-icon.png" width="76" alt="">
 </p>
-<h1 align="center">Floating Lyrics (Rust)</h1>
+<h1 align="center">Floating Lyrics (Tauri v2)</h1>
 <p align="center">
   Lirik lagu di atas jendela lain, tanpa perlu pindah tab.<br>
   Versi 100% native Rust + Tauri v2 — lebih ringan (~9.9 MB), tanpa Electron maupun sidecar .NET.
 </p>
 <p align="center">
-  <a href="https://github.com/NabilAzdian/Floating_Lyrics_Rust/archive/refs/heads/main.zip"><img alt="Unduh kode sumber ZIP" src="https://img.shields.io/badge/Unduh-Kode%20sumber%20ZIP-0f8a78?style=for-the-badge&amp;logo=github&amp;logoColor=white"></a>
+  <a href="https://github.com/NabilAzdian/Floating-Lyrics-Tauri/archive/refs/heads/main.zip"><img alt="Unduh kode sumber ZIP" src="https://img.shields.io/badge/Unduh-Kode%20sumber%20ZIP-0f8a78?style=for-the-badge&amp;logo=github&amp;logoColor=white"></a>
   <a href="#unduh-dan-instal"><img alt="Cara instal di Windows" src="https://img.shields.io/badge/Windows-Cara%20instal-165B96?style=for-the-badge"></a>
 </p>
 <p align="center">
@@ -24,16 +24,16 @@ Untuk **Windows 10 atau 11, 64-bit (x64)** dengan **Microsoft Edge WebView2 Runt
 
 | Berkas | Cara pakai |
 | --- | --- |
-| [Kode sumber ZIP](https://github.com/NabilAzdian/Floating_Lyrics_Rust/archive/refs/heads/main.zip) | Ekstrak, lalu ikuti langkah di bawah. ZIP ini **bukan installer**. |
+| [Kode sumber ZIP](https://github.com/NabilAzdian/Floating-Lyrics-Tauri/archive/refs/heads/main.zip) | Ekstrak, lalu ikuti langkah di bawah. ZIP ini **bukan installer**. |
 | `Floating Lyrics_0.3.0_x64-setup.exe` | Buka installer NSIS (~9.9 MB), lalu jalankan **Floating Lyrics** dari menu Start. |
 | `floating-lyrics-rust.exe` | Binary standalone (~56 MB, sudah termasuk kamus IPADIC tertanam) — buka langsung tanpa instalasi. |
 
-Cek bagian **Assets** di [GitHub Releases](https://github.com/NabilAzdian/Floating_Lyrics_Rust/releases) untuk berkas `.exe`. Kalau belum ada, kamu bisa membuatnya sendiri dari ZIP.
+Cek bagian **Assets** di [GitHub Releases](https://github.com/NabilAzdian/Floating-Lyrics-Tauri/releases) untuk berkas `.exe`. Kalau belum ada, kamu bisa membuatnya sendiri dari ZIP.
 
 ### Jalankan dari ZIP
 
 1. Pasang [Node.js 24 LTS](https://nodejs.org/en/download), [Rustup (`stable-x86_64-pc-windows-msvc`)](https://rustup.rs/), dan **Visual Studio 2022 Build Tools** (workload *Desktop development with C++*).
-2. [Unduh ZIP](https://github.com/NabilAzdian/Floating_Lyrics_Rust/archive/refs/heads/main.zip), pilih **Extract All**, lalu buka folder yang berisi `package.json`.
+2. [Unduh ZIP](https://github.com/NabilAzdian/Floating-Lyrics-Tauri/archive/refs/heads/main.zip), pilih **Extract All**, lalu buka folder yang berisi `package.json`.
 3. Ketik `cmd` di bilah alamat File Explorer dan tekan **Enter**. Jalankan dua perintah berikut secara berurutan:
 
 ```bat
@@ -64,8 +64,8 @@ Hasil build ada di:
 <summary><strong>Pakai Git atau jalankan pengujian Rust</strong></summary>
 
 ```bat
-git clone https://github.com/NabilAzdian/Floating_Lyrics_Rust.git
-cd Floating_Lyrics_Rust
+git clone https://github.com/NabilAzdian/Floating-Lyrics-Tauri.git
+cd Floating-Lyrics-Tauri
 npm ci
 npm run tauri dev
 ```
@@ -155,7 +155,7 @@ Pastikan **Visual Studio 2022 Build Tools** dengan komponen **Desktop developmen
 
 </details>
 
-Masih bermasalah? [Buka laporan di GitHub](https://github.com/NabilAzdian/Floating_Lyrics_Rust/issues/new) dengan versi Windows, pemutar musik, dan langkah untuk mengulangi masalah.
+Masih bermasalah? [Buka laporan di GitHub](https://github.com/NabilAzdian/Floating-Lyrics-Tauri/issues/new) dengan versi Windows, pemutar musik, dan langkah untuk mengulangi masalah.
 
 ## Pengembang
 
